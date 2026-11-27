@@ -130,8 +130,10 @@ payloads until they're replayed or discarded.
   handler reports them.
 - **Health.** `GET /admin/health` returns: messages pending, the age of the oldest one, dead
   letters, retries in progress, and per source the time of the last message.
-- **Alerts.** A Cron Trigger runs every five minutes and checks four rules. Each sends to a
-  Slack-compatible webhook, an email API, or both:
+- **Alerts.** A Cron Trigger runs every five minutes and checks four rules. Alerts go to a
+  Slack-compatible webhook (`ALERT_WEBHOOK_URL`), or to any `notify` function given in the
+  options, such as one that calls an email API. If sending fails, the same alerts go out on the
+  next run:
 
 | Rule | Fires when |
 | --- | --- |

@@ -6,10 +6,11 @@ import { createMiddleware } from "../src/index.js";
 export const mw = createMiddleware({
   routes: () => [{
     name: "receipts", source: "salesforce", type: "Donation__c",
-    destination: rest({ baseUrl: "https://receipts.example" }),
+    destination: rest({ baseUrl: "https://receipts.example", healthPath: "/health" }),
     handler: fieldMap({ method: "PUT", path: "/receipts/{key}", fields: { amount: "Amount__c" } }),
   }],
   sources: () => ({ salesforce: { token: "tok-123" } }),
+  alerts: () => ({ expectedEvery: { salesforce: 5 * 60_000 } }),
   log: () => {},
 });
 

@@ -18,9 +18,11 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import {
-  receive, runCourier, TOKEN_HEADER, SIGNATURE_HEADER,
-  type CourierDeps, type Logger, type Route, type SourceAuth,
+  evaluate, receive, runCourier, transitions, TOKEN_HEADER, SIGNATURE_HEADER,
+  type AlertConfig, type AlertState, type CourierDeps, type Destination, type Logger, type Notification,
+  type Route, type SourceAuth,
 } from "@salesforce-middleware/core";
+import { webhookNotifier, type Notifier } from "./notify.js";
 import { handleAdmin } from "./admin.js";
 import { json } from "./json.js";
 import { D1Store } from "./store-d1.js";
@@ -30,6 +32,8 @@ export interface MiddlewareEnv {
   COURIER: DurableObjectNamespace;
   /** Turns on the admin API. Set it with `wrangler secret put ADMIN_TOKEN`. */
   ADMIN_TOKEN?: string;
+  /** Where alerts are posted when no `notify` is given: a Slack-compatible webhook. */
+  ALERT_WEBHOOK_URL?: string;
 }
 
 export interface MiddlewareOptions<E extends MiddlewareEnv> {
@@ -40,6 +44,10 @@ export interface MiddlewareOptions<E extends MiddlewareEnv> {
   retainPayloadDays?: number;
   /** Largest request body accepted. Default 1 MB. */
   maxBodyBytes?: number;
+  /** Alert rules, and optionally where to send alerts. Without `notify`, ALERT_WEBHOOK_URL is used. */
+  alerts?: (env: E) => AlertConfig & { notify?: Notifier };
+  /** The cron expression that runs the daily destination checks. Default "0 6 * * *". */
+  checkCron?: string;
   log?: Logger;
 }
 
@@ -152,23 +160,71 @@ export function createMiddleware<E extends MiddlewareEnv>(options: MiddlewareOpt
     return json(404, { error: "not found" });
   }
 
-  /** The safety sweep and payload clean-up. Alerts and checks are added to this later. */
+  function notifier(env: E, cfg?: { notify?: Notifier }): Notifier | null {
+    if (cfg?.notify) return cfg.notify;
+    return env.ALERT_WEBHOOK_URL ? webhookNotifier(env.ALERT_WEBHOOK_URL) : null;
+  }
+
+  /** Sends notifications, logging each. Returns false if they couldn't be sent. */
+  async function send(notify: Notifier | null, notifications: Notification[], now: number): Promise<boolean> {
+    for (const n of notifications) log({ event: "alert", at: now, kind: n.kind, id: n.id, message: n.message });
+    if (!notify || !notifications.length) return true;
+    try {
+      await notify(notifications);
+      return true;
+    } catch (err) {
+      log({ event: "alert_send_failed", at: now, error: String(err) });
+      return false;
+    }
+  }
+
+  /** Every few minutes: the safety sweep, payload clean-up, and alerts. */
   async function maintain(env: E, now: number) {
     const store = new D1Store(env.DB);
     const due = await store.dueKeys(now, SWEEP_GRACE_MS, 500);
     await pokeAll(env, due);
     const purged = await store.purgePayloads(now - (options.retainPayloadDays ?? 14) * DAY);
-    log({ event: "maintenance", at: now, repoked: due.length, payloadsCleared: purged });
+
+    const cfg = options.alerts?.(env);
+    let sent = 0;
+    if (cfg) {
+      const conditions = evaluate(await store.stats(now), now, cfg);
+      const previous = (await store.getSetting<AlertState>("alert_state")) ?? {};
+      const { notifications, state } = transitions(conditions, previous, now, cfg);
+      // If sending fails, keep the previous state, so the same alerts go out on the next run.
+      if (await send(notifier(env, cfg), notifications, now)) {
+        await store.setSetting("alert_state", state);
+        sent = notifications.length;
+      }
+    }
+    log({ event: "maintenance", at: now, repoked: due.length, payloadsCleared: purged, alertsSent: sent });
+  }
+
+  /** Once a day: each destination's own check. Failures are sent as alerts. */
+  async function runChecks(env: E, now: number) {
+    const byDestination = new Map<Destination, string[]>();
+    for (const r of config(env).routes) byDestination.set(r.destination, [...(byDestination.get(r.destination) ?? []), r.name]);
+    const results = [];
+    for (const [d, routes] of byDestination) {
+      const r = d.check ? await d.check().catch((err: unknown) => ({ ok: false, detail: `${d.name}: check failed: ${String(err)}` })) : { ok: true, detail: `${d.name}: has no check` };
+      results.push({ destination: d.name, routes, ...r });
+    }
+    const failures: Notification[] = results.filter((r) => !r.ok)
+      .map((r) => ({ kind: "firing", id: `check:${r.destination}`, message: `Daily check failed (routes ${r.routes.join(", ")}): ${r.detail}` }));
+    await send(notifier(env, options.alerts?.(env)), failures, now);
+    log({ event: "checks", at: now, ok: failures.length === 0, failed: failures.length });
+    return results;
   }
 
   const handler = {
     fetch: fetchHandler,
-    async scheduled(_controller: ScheduledController, env: E, ctx: ExecutionContext) {
-      ctx.waitUntil(maintain(env, Date.now()));
+    async scheduled(controller: ScheduledController, env: E, ctx: ExecutionContext) {
+      if (controller.cron === (options.checkCron ?? "0 6 * * *")) ctx.waitUntil(runChecks(env, Date.now()));
+      else ctx.waitUntil(maintain(env, Date.now()));
     },
   } satisfies ExportedHandler<E>;
 
-  return { handler, Courier, deps, poke, pokeAll, maintain };
+  return { handler, Courier, deps, poke, pokeAll, maintain, runChecks };
 }
 
 export { json };

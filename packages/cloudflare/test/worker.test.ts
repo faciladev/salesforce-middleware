@@ -21,7 +21,10 @@ let calls: { url: string; headers: Record<string, string>; body: string }[] = []
 /** Scripted answers, as plain data: a Response made here couldn't be read inside a Durable Object. */
 let answers: { status: number; body?: string }[] = [];
 
-beforeEach(() => {
+// The local D1 database is shared by all tests in this file, so each test starts with empty tables.
+beforeEach(async () => {
+  await env.DB.batch(["messages", "attempts", "dead_letters", "record_state", "settings"]
+    .map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
   REC = `a${++n}`;
   KEY = `salesforce:Donation__c:${REC}`;
   calls = [];
@@ -181,5 +184,45 @@ describe("the admin API", () => {
     const r = await admin("/check");
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ ok: true, results: [{ destination: "receipts.example", routes: ["receipts"] }] });
+  });
+});
+
+describe("alerts and daily checks", () => {
+  const MIN = 60_000;
+  const hook = () => calls.filter((c) => c.url === "https://hooks.example/alert").map((c) => JSON.parse(c.body).text as string);
+  const delivered = (receivedAt: number, version: string) => store().insertMessages([{
+    id: `${KEY}:${version}`, source: "salesforce", type: "Donation__c", key: REC, version,
+    status: "delivered", receivedAt, attempts: 1, nextAttemptAt: null,
+  }]);
+
+  it("alerts on silence once, not again within the hour, and says when it's resolved", async () => {
+    const now = Date.now();
+    await delivered(now - 120 * MIN, "1");
+    await mw.maintain(env as never, now);
+    expect(hook()).toEqual(["ALERT [salesforce-middleware] No messages from salesforce for 2 h (it usually sends every 5 min)."]);
+
+    await mw.maintain(env as never, now + 5 * MIN);
+    expect(hook()).toHaveLength(1);
+
+    await delivered(now + 6 * MIN, "2");
+    await mw.maintain(env as never, now + 7 * MIN);
+    expect(hook()[1]).toMatch(/^RESOLVED \[salesforce-middleware\] Resolved after 7 min: No messages from salesforce/);
+  });
+
+  it("sends an alert again next time if the webhook failed", async () => {
+    const now = Date.now();
+    await delivered(now - 120 * MIN, "1");
+    answers = [{ status: 500 }];
+    await mw.maintain(env as never, now);
+    await mw.maintain(env as never, now + MIN);
+    expect(hook()).toHaveLength(2);
+    expect(hook()[0]).toBe(hook()[1]);
+  });
+
+  it("the daily check alerts when a destination's health path fails", async () => {
+    answers = [{ status: 503, body: "down" }];
+    const results = await mw.runChecks(env as never, Date.now());
+    expect(results).toMatchObject([{ destination: "receipts.example", ok: false }]);
+    expect(hook()).toEqual(["ALERT [salesforce-middleware] Daily check failed (routes receipts): receipts.example: /health answered 503"]);
   });
 });
