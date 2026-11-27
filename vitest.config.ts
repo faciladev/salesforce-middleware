@@ -1,5 +1,11 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  test: { include: ["packages/*/test/**/*.test.ts"] },
+  test: {
+    projects: [
+      { test: { name: "core", include: ["packages/core/test/**/*.test.ts"] } },
+      { test: { name: "destinations", include: ["packages/destinations/test/**/*.test.ts"] } },
+      "packages/cloudflare/vitest.config.ts",
+    ],
+  },
 });

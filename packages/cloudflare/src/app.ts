@@ -1,0 +1,167 @@
+/**
+ * The middleware as a Cloudflare Worker.
+ *
+ *   POST /messages/{source}   a sender delivers a batch (see core/ingress.ts)
+ *   Courier                   a Durable Object per record; its alarm runs the courier
+ *   scheduled()               every few minutes: the safety sweep and payload clean-up
+ *
+ * Messages are stored in D1 first. Then the Worker pokes each record's courier, which sets an
+ * alarm for now. The alarm runs the core's `runCourier`, and if a retry is due later, sets the
+ * alarm for then. Cloudflare retries an alarm that throws, and the sweep re-pokes any record
+ * whose courier should have run but didn't, so a lost poke delays a message without losing it.
+ *
+ * Usage, in your Worker's entry file:
+ *
+ *   const mw = createMiddleware({ routes: (env) => [...], sources: (env) => ({...}) });
+ *   export default mw.handler;
+ *   export const Courier = mw.Courier;
+ */
+import { DurableObject } from "cloudflare:workers";
+import {
+  receive, runCourier, TOKEN_HEADER, SIGNATURE_HEADER,
+  type CourierDeps, type Logger, type Route, type SourceAuth,
+} from "@salesforce-middleware/core";
+import { D1Store } from "./store-d1.js";
+
+export interface MiddlewareEnv {
+  DB: D1Database;
+  COURIER: DurableObjectNamespace;
+}
+
+export interface MiddlewareOptions<E extends MiddlewareEnv> {
+  routes: (env: E) => Route[];
+  /** Each source's name and how it authenticates. */
+  sources: (env: E) => Record<string, SourceAuth>;
+  /** Payloads of finished messages are cleared after this many days. Default 14. */
+  retainPayloadDays?: number;
+  /** Largest request body accepted. Default 1 MB. */
+  maxBodyBytes?: number;
+  log?: Logger;
+}
+
+export const SWEEP_GRACE_MS = 60_000;
+const DAY = 86_400_000;
+
+export const jsonLog: Logger = (entry) => console.log(JSON.stringify(entry));
+
+interface CourierStub { poke(key: string): Promise<void> }
+
+export function createMiddleware<E extends MiddlewareEnv>(options: MiddlewareOptions<E>) {
+  const log = options.log ?? jsonLog;
+  let built: { routes: Route[]; sources: Record<string, SourceAuth> } | null = null;
+
+  /** Routes and sources are built once per isolate, from the first env seen. */
+  function config(env: E) {
+    built ??= { routes: options.routes(env), sources: options.sources(env) };
+    return built;
+  }
+
+  function deps(env: E): CourierDeps {
+    const { routes } = config(env);
+    return {
+      store: new D1Store(env.DB),
+      routes: (source, type) => routes.find((r) => r.source === source && r.type === type),
+      clock: { now: () => Date.now() },
+      random: Math.random,
+      log,
+    };
+  }
+
+  async function poke(env: E, key: string) {
+    const stub = env.COURIER.get(env.COURIER.idFromName(key)) as unknown as CourierStub;
+    await stub.poke(key);
+  }
+
+  /** Pokes every key, logging the ones that fail; the sweep picks those up later. */
+  async function pokeAll(env: E, keys: string[]) {
+    const results = await Promise.allSettled(keys.map((k) => poke(env, k)));
+    results.forEach((r, i) => {
+      if (r.status === "rejected") log({ event: "poke_failed", at: Date.now(), courierKey: keys[i], error: String(r.reason) });
+    });
+  }
+
+  class Courier extends DurableObject<E> {
+    private running: Promise<void> | null = null;
+    private again = false;
+
+    /** Asks the courier to run now. Safe to call any number of times. */
+    async poke(key: string): Promise<void> {
+      await this.ctx.storage.put("key", key);
+      const current = await this.ctx.storage.getAlarm();
+      if (current === null || current > Date.now()) await this.ctx.storage.setAlarm(Date.now());
+    }
+
+    /**
+     * Runs the courier. Never twice at once: a run requested while one is in progress makes
+     * that run go round again when it finishes, so nothing is missed and nothing overlaps.
+     */
+    async alarm(): Promise<void> {
+      if (this.running) {
+        this.again = true;
+        return this.running;
+      }
+      this.running = this.drive().finally(() => { this.running = null; });
+      return this.running;
+    }
+
+    /** Resolves when no run is in progress. For tests and for draining before shutdown. */
+    async idle(): Promise<void> {
+      while (this.running) await this.running;
+    }
+
+    private async drive(): Promise<void> {
+      do {
+        this.again = false;
+        const key = await this.ctx.storage.get<string>("key");
+        if (!key) return;
+        const run = await runCourier(key, deps(this.env));
+        if (run.wakeAt !== null) await this.ctx.storage.setAlarm(run.wakeAt);
+      } while (this.again);
+    }
+  }
+
+  async function fetchHandler(request: Request, env: E): Promise<Response> {
+    const url = new URL(request.url);
+    const match = /^\/messages\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname);
+    if (match) {
+      if (request.method !== "POST") return json(405, { error: "use POST" });
+      const max = options.maxBodyBytes ?? 1_000_000;
+      if (Number(request.headers.get("content-length") ?? 0) > max) return json(413, { error: `body over ${max} bytes` });
+      const body = await request.text();
+      if (body.length > max) return json(413, { error: `body over ${max} bytes` });
+
+      const d = deps(env);
+      const { sources } = config(env);
+      const result = await receive(match[1]!, body, {
+        signature: request.headers.get(SIGNATURE_HEADER),
+        token: request.headers.get(TOKEN_HEADER),
+      }, { ...d, auth: (s) => sources[s] });
+      if (!result.ok) return json(result.status, { error: result.error });
+      await pokeAll(env, result.courierKeys);
+      return json(202, { accepted: result.accepted, duplicates: result.duplicates });
+    }
+    return json(404, { error: "not found" });
+  }
+
+  /** The safety sweep and payload clean-up. Alerts and checks are added to this later. */
+  async function maintain(env: E, now: number) {
+    const store = new D1Store(env.DB);
+    const due = await store.dueKeys(now, SWEEP_GRACE_MS, 500);
+    await pokeAll(env, due);
+    const purged = await store.purgePayloads(now - (options.retainPayloadDays ?? 14) * DAY);
+    log({ event: "maintenance", at: now, repoked: due.length, payloadsCleared: purged });
+  }
+
+  const handler = {
+    fetch: fetchHandler,
+    async scheduled(_controller: ScheduledController, env: E, ctx: ExecutionContext) {
+      ctx.waitUntil(maintain(env, Date.now()));
+    },
+  } satisfies ExportedHandler<E>;
+
+  return { handler, Courier, deps, poke, pokeAll, maintain };
+}
+
+export function json(status: number, data: unknown): Response {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+}

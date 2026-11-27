@@ -1,0 +1,12 @@
+{
+  "name": "@salesforce-middleware/cloudflare",
+  "version": "0.1.0",
+  "description": "Runs the middleware on Cloudflare Workers: D1 for storage, a Durable Object per record as its courier.",
+  "license": "MIT",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@salesforce-middleware/core": "*",
+    "@salesforce-middleware/destinations": "*"
+  }
+}

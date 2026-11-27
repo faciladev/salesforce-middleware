@@ -88,6 +88,28 @@ export class MemoryStore implements Store {
   async getControls() { return clone(this.controls); }
   async setControls(c: Controls) { this.controls = clone(c); }
 
+  settings = new Map<string, unknown>();
+  async getSetting<T>(name: string) { return (this.settings.has(name) ? clone(this.settings.get(name)) : null) as T | null; }
+  async setSetting(name: string, value: unknown) { this.settings.set(name, clone(value)); }
+
+  async dueKeys(now: number, graceMs: number, limit: number) {
+    const keys = new Set<string>();
+    for (const m of this.messages.values()) {
+      const due = (m.status === "pending" && m.receivedAt < now - graceMs)
+        || (m.status === "retrying" && m.nextAttemptAt !== null && m.nextAttemptAt < now - graceMs);
+      if (due) keys.add(courierKey(m.source, m.type, m.key));
+    }
+    return [...keys].slice(0, limit);
+  }
+
+  async openKeys(limit: number) {
+    const keys = new Set<string>();
+    for (const m of this.messages.values()) {
+      if (OPEN_STATUSES.includes(m.status)) keys.add(courierKey(m.source, m.type, m.key));
+    }
+    return [...keys].slice(0, limit);
+  }
+
   async stats(now: number): Promise<Stats> {
     const lastReceived: Record<string, number> = {};
     let oldestOpenAt: number | null = null;

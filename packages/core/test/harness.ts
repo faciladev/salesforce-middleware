@@ -52,8 +52,8 @@ export function setup(opts: { routes?: (dest: FakeDestination) => Route[]; scrip
 
   async function send(messages: IncomingMessage[], source = "salesforce") {
     const body = JSON.stringify({ messages });
-    return receive(source, body, await sign(SECRET, body, clock.now()), {
-      ...deps, secret: (s) => (s === source ? SECRET : undefined),
+    return receive(source, body, { signature: await sign(SECRET, body, clock.now()) }, {
+      ...deps, auth: (s) => (s === source ? { hmac: SECRET } : undefined),
     });
   }
   const run = (key: string) => runCourier(key, deps);

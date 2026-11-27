@@ -150,6 +150,19 @@ export interface Store {
   getControls(): Promise<Controls>;
   setControls(controls: Controls): Promise<void>;
 
+  /**
+   * Records whose courier should be running but may have missed its wake-up: open messages
+   * pending since before `now - graceMs`, or retries overdue by more than `graceMs`.
+   * A safety sweep runs their couriers again; running one that's fine does no harm.
+   */
+  dueKeys(now: number, graceMs: number, limit: number): Promise<string[]>;
+  /** Records with open messages, for waking couriers after a resume. */
+  openKeys(limit: number): Promise<string[]>;
+
+  /** Small named values the platform keeps between runs, such as alert state. */
+  getSetting<T>(name: string): Promise<T | null>;
+  setSetting(name: string, value: unknown): Promise<void>;
+
   /** Numbers the alert rules need. */
   stats(now: number): Promise<Stats>;
 }

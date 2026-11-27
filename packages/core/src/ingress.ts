@@ -8,7 +8,16 @@
 import { courierKey, InvalidMessage, messageId, validateIncoming, type Message } from "./message.js";
 import type { Clock, Logger, Store } from "./ports.js";
 import type { RouteLookup } from "./courier.js";
-import { verify } from "./signature.js";
+import { equalTime, verify } from "./signature.js";
+
+/**
+ * How a source proves it's itself: an HMAC signature over each request (`x-signature`), or a
+ * static token in `x-source-token`. A token suits senders that can attach a stored secret but
+ * can't compute a signature with it, such as a Salesforce Named Credential. A captured request
+ * replayed later changes nothing either way, because a message already stored is dropped.
+ */
+export type SourceAuth = { hmac: string } | { token: string };
+export const TOKEN_HEADER = "x-source-token";
 
 export const MAX_BATCH = 500;
 
@@ -17,8 +26,8 @@ export interface ReceiveDeps {
   routes: RouteLookup;
   clock: Clock;
   log: Logger;
-  /** The signing secret for a source, or undefined if the source isn't known. */
-  secret: (source: string) => string | undefined;
+  /** How a source authenticates, or undefined if the source isn't known. */
+  auth: (source: string) => SourceAuth | undefined;
 }
 
 export type ReceiveResult =
@@ -26,13 +35,17 @@ export type ReceiveResult =
   | { ok: false; status: 400 | 401 | 413 | 422; error: string };
 
 export async function receive(
-  source: string, body: string, signature: string | null, deps: ReceiveDeps,
+  source: string, body: string, credentials: { signature?: string | null; token?: string | null }, deps: ReceiveDeps,
 ): Promise<ReceiveResult> {
   const now = deps.clock.now();
-  const secret = deps.secret(source);
-  if (secret === undefined) return reject(deps, source, 401, `unknown source "${source}"`);
-  const check = await verify(secret, signature, body, now);
-  if (!check.ok) return reject(deps, source, 401, check.reason);
+  const auth = deps.auth(source);
+  if (auth === undefined) return reject(deps, source, 401, `unknown source "${source}"`);
+  if ("hmac" in auth) {
+    const check = await verify(auth.hmac, credentials.signature, body, now);
+    if (!check.ok) return reject(deps, source, 401, check.reason);
+  } else if (!auth.token || !credentials.token || !equalTime(auth.token, credentials.token)) {
+    return reject(deps, source, 401, `missing or wrong ${TOKEN_HEADER}`);
+  }
 
   let parsed: unknown;
   try {

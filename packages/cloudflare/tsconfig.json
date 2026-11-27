@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "dist",
+    "lib": [
+      "ES2022"
+    ],
+    "types": [
+      "@cloudflare/workers-types",
+      "@cloudflare/vitest-plugin/types"
+    ],
+    "declaration": false,
+    "composite": false
+  },
+  "include": [
+    "src",
+    "test",
+    "../core/src",
+    "../destinations/src"
+  ]
+}

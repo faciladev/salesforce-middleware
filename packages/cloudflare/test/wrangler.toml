@@ -1,0 +1,17 @@
+name = "salesforce-middleware-test"
+main = "fixture.ts"
+compatibility_date = "2026-10-01"
+
+[[durable_objects.bindings]]
+name = "COURIER"
+class_name = "Courier"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Courier"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "middleware-test"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../migrations"

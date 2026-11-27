@@ -5,18 +5,40 @@ import { SECRET, setup } from "./harness.js";
 describe("receiving", () => {
   it("refuses unsigned, unknown, malformed and unrouted batches, storing nothing", async () => {
     const t = setup();
-    const deps = { ...t.deps, secret: (s: string) => (s === "salesforce" ? SECRET : undefined) };
+    const deps = { ...t.deps, auth: (s: string) => (s === "salesforce" ? { hmac: SECRET } : undefined) };
     const body = JSON.stringify({ messages: [{ type: "Contact", key: "1", version: "1" }] });
-    expect(await receive("salesforce", body, null, deps)).toMatchObject({ ok: false, status: 401 });
-    expect(await receive("nobody", body, await sign(SECRET, body, t.clock.now()), deps)).toMatchObject({ ok: false, status: 401 });
+    expect(await receive("salesforce", body, { signature: null }, deps)).toMatchObject({ ok: false, status: 401 });
+    expect(await receive("nobody", body, { signature: await sign(SECRET, body, t.clock.now()) }, deps)).toMatchObject({ ok: false, status: 401 });
 
     const bad = JSON.stringify({ messages: [{ type: "Contact", key: "a:b", version: "1" }] });
-    expect(await receive("salesforce", bad, await sign(SECRET, bad, t.clock.now()), deps)).toMatchObject({ ok: false, status: 400 });
+    expect(await receive("salesforce", bad, { signature: await sign(SECRET, bad, t.clock.now()) }, deps)).toMatchObject({ ok: false, status: 400 });
 
     const unrouted = JSON.stringify({ messages: [{ type: "Contact", key: "1", version: "1" }, { type: "Lead", key: "2", version: "1" }] });
-    expect(await receive("salesforce", unrouted, await sign(SECRET, unrouted, t.clock.now()), deps))
+    expect(await receive("salesforce", unrouted, { signature: await sign(SECRET, unrouted, t.clock.now()) }, deps))
       .toMatchObject({ ok: false, status: 422, error: expect.stringContaining("Lead") });
     expect(t.store.messages.size).toBe(0);
+  });
+
+  it("accepts a token source with the right token only", async () => {
+    const t = setup();
+    const deps = { ...t.deps, auth: () => ({ token: "abc123" }) };
+    const body = JSON.stringify({ messages: [{ type: "Contact", key: "1", version: "1" }] });
+    expect(await receive("salesforce", body, { token: "abc124" }, deps)).toMatchObject({ ok: false, status: 401 });
+    expect(await receive("salesforce", body, {}, deps)).toMatchObject({ ok: false, status: 401 });
+    expect(await receive("salesforce", body, { token: "abc123" }, deps)).toMatchObject({ ok: true, accepted: 1 });
+  });
+});
+
+describe("the safety sweep's queries", () => {
+  it("finds records whose courier should have run", async () => {
+    const t = setup();
+    await t.send([{ type: "Contact", key: "A", version: "1" }, { type: "Contact", key: "B", version: "1" }]);
+    expect(await t.store.dueKeys(t.clock.now(), 60_000, 10)).toEqual([]);
+    t.clock.advance(61_000);
+    expect((await t.store.dueKeys(t.clock.now(), 60_000, 10)).sort()).toEqual(["salesforce:Contact:A", "salesforce:Contact:B"]);
+    await t.run("salesforce:Contact:A");
+    expect(await t.store.dueKeys(t.clock.now(), 60_000, 10)).toEqual(["salesforce:Contact:B"]);
+    expect(await t.store.openKeys(10)).toEqual(["salesforce:Contact:B"]);
   });
 });
 
