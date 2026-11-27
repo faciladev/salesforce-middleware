@@ -1,5 +1,7 @@
 # salesforce-middleware
 
+[![tests](https://github.com/faciladev/salesforce-middleware/actions/workflows/test.yml/badge.svg)](https://github.com/faciladev/salesforce-middleware/actions/workflows/test.yml)
+
 Reliable message delivery between Salesforce and any REST API, running on Cloudflare Workers.
 
 Sending a change from one system to another sounds simple. In practice the other side is
