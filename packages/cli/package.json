@@ -1,0 +1,10 @@
+{
+  "name": "@salesforce-middleware/ferry",
+  "version": "0.1.0",
+  "description": "The command line for the middleware's admin API: health, dead letters, replay, pause, suppress, check.",
+  "license": "MIT",
+  "type": "module",
+  "bin": { "ferry": "./ferry.mjs" },
+  "exports": { ".": "./ferry.mjs" },
+  "engines": { "node": ">=20" }
+}

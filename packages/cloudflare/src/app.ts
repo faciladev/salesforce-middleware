@@ -21,11 +21,15 @@ import {
   receive, runCourier, TOKEN_HEADER, SIGNATURE_HEADER,
   type CourierDeps, type Logger, type Route, type SourceAuth,
 } from "@salesforce-middleware/core";
+import { handleAdmin } from "./admin.js";
+import { json } from "./json.js";
 import { D1Store } from "./store-d1.js";
 
 export interface MiddlewareEnv {
   DB: D1Database;
   COURIER: DurableObjectNamespace;
+  /** Turns on the admin API. Set it with `wrangler secret put ADMIN_TOKEN`. */
+  ADMIN_TOKEN?: string;
 }
 
 export interface MiddlewareOptions<E extends MiddlewareEnv> {
@@ -140,6 +144,11 @@ export function createMiddleware<E extends MiddlewareEnv>(options: MiddlewareOpt
       await pokeAll(env, result.courierKeys);
       return json(202, { accepted: result.accepted, duplicates: result.duplicates });
     }
+    if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) {
+      return handleAdmin(request, env.ADMIN_TOKEN, {
+        deps: deps(env), routes: config(env).routes, pokeAll: (keys) => pokeAll(env, keys),
+      });
+    }
     return json(404, { error: "not found" });
   }
 
@@ -162,6 +171,4 @@ export function createMiddleware<E extends MiddlewareEnv>(options: MiddlewareOpt
   return { handler, Courier, deps, poke, pokeAll, maintain };
 }
 
-export function json(status: number, data: unknown): Response {
-  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
-}
+export { json };

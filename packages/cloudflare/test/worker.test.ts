@@ -18,7 +18,8 @@ async function settle(key: string = KEY) {
 }
 
 let calls: { url: string; headers: Record<string, string>; body: string }[] = [];
-let answers: Response[] = [];
+/** Scripted answers, as plain data: a Response made here couldn't be read inside a Durable Object. */
+let answers: { status: number; body?: string }[] = [];
 
 beforeEach(() => {
   REC = `a${++n}`;
@@ -29,7 +30,8 @@ beforeEach(() => {
     const headers: Record<string, string> = {};
     new Headers(init?.headers).forEach((v, k) => { headers[k] = v; });
     calls.push({ url: String(input), headers, body: String(init?.body ?? "") });
-    return answers.shift() ?? new Response("{}", { status: 200 });
+    const a = answers.shift() ?? { status: 200, body: "{}" };
+    return new Response(a.body ?? "", { status: a.status });
   });
 });
 // Let this test's courier finish before the next test, so its alarm can't run during it.
@@ -74,7 +76,7 @@ describe("the Worker on Cloudflare", () => {
   });
 
   it("retries a busy destination on the Durable Object's alarm", async () => {
-    answers = [new Response("busy", { status: 503 })];
+    answers = [{ status: 503, body: "busy" }];
     const start = Date.now();
     await post([donation("1", 50)]);
     await settle();
@@ -113,5 +115,71 @@ describe("the Worker on Cloudflare", () => {
   it("answers 404 elsewhere and 405 for GET on messages", async () => {
     expect((await worker.fetch(new Request("https://mw.example/"))).status).toBe(404);
     expect((await worker.fetch(new Request("https://mw.example/messages/salesforce"))).status).toBe(405);
+  });
+});
+
+function admin(path: string, body?: Record<string, unknown>, token = "admin-secret") {
+  return worker.fetch(new Request(`https://mw.example/admin${path}`, {
+    method: body ? "POST" : "GET",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }));
+}
+
+describe("the admin API", () => {
+  it("needs the admin token", async () => {
+    expect((await admin("/health", undefined, "wrong")).status).toBe(401);
+    expect((await admin("/health")).status).toBe(200);
+  });
+
+  it("lists a dead letter, shows it without its payload, and replays it after a fix", async () => {
+    answers = [{ status: 422, body: '{"error":"amount must be positive"}' }];
+    await post([donation("1", -5)]);
+    await settle();
+    expect(await status("1")).toBe("dead");
+
+    const list = await (await admin("/dead-letters")).json() as { deadLetters: { messageId: string; reason: string }[] };
+    expect(list.deadLetters.map((d) => d.messageId)).toContain(`${KEY}:1`);
+    const shown = await (await admin(`/messages/${encodeURIComponent(`${KEY}:1`)}`)).json() as Record<string, any>;
+    expect(shown.message.hasPayload).toBe(true);
+    expect(shown.message.payload).toBeUndefined();
+    expect(shown.attempts).toHaveLength(1);
+    expect(shown.deadLetter.reason).toContain("amount must be positive");
+
+    expect((await admin(`/dead-letters/${encodeURIComponent(`${KEY}:1`)}/replay`, { note: "fixed upstream" })).status).toBe(400); // no "by"
+    const replayed = await admin(`/dead-letters/${encodeURIComponent(`${KEY}:1`)}/replay`, { by: "Fasil", note: "fixed upstream" });
+    expect(replayed.status).toBe(200);
+    await settle();
+    expect(await status("1")).toBe("delivered");
+    expect((await admin(`/dead-letters/${encodeURIComponent(`${KEY}:1`)}/replay`, { by: "Fasil" })).status).toBe(409); // already done
+  });
+
+  it("pauses and resumes delivery", async () => {
+    expect((await admin("/pause", { by: "Fasil" })).status).toBe(400); // a reason is required
+    expect((await admin("/pause", { by: "Fasil", reason: "data load" })).status).toBe(200);
+    await post([donation("1", 50)]);
+    await settle();
+    expect(await status("1")).toBe("pending");
+    const health = await (await admin("/health")).json() as { controls: { paused: Record<string, unknown> } };
+    expect(Object.keys(health.controls.paused)).toEqual(["*"]);
+    expect((await admin("/resume", { by: "Fasil" })).status).toBe(200);
+    await settle();
+    expect(await status("1")).toBe("delivered");
+  });
+
+  it("suppresses a source for a window", async () => {
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    expect((await admin("/suppress", { by: "Fasil", reason: "migration", source: "salesforce", until })).status).toBe(200);
+    await post([donation("1", 50)]);
+    await settle();
+    expect(await status("1")).toBe("suppressed");
+    expect(calls).toHaveLength(0);
+    expect((await admin("/unsuppress", { by: "Fasil", source: "salesforce" })).status).toBe(200);
+  });
+
+  it("runs each destination's check", async () => {
+    const r = await admin("/check");
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ ok: true, results: [{ destination: "receipts.example", routes: ["receipts"] }] });
   });
 });
