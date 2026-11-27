@@ -1,0 +1,9 @@
+{
+  "name": "@salesforce-middleware/core",
+  "version": "0.1.0",
+  "description": "The delivery core: ordering, idempotency, retries, dead letters and alerts, with no platform dependency.",
+  "license": "MIT",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "sideEffects": false
+}

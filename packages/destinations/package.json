@@ -1,0 +1,10 @@
+{
+  "name": "@salesforce-middleware/destinations",
+  "version": "0.1.0",
+  "description": "Where messages are delivered: any REST API, and Salesforce.",
+  "license": "MIT",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@salesforce-middleware/core": "*" },
+  "sideEffects": false
+}

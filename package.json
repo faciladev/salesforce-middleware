@@ -1,0 +1,17 @@
+{
+  "name": "salesforce-middleware",
+  "private": true,
+  "description": "Reliable message delivery between Salesforce and any REST API, on Cloudflare Workers.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/core --noEmit && tsc -p packages/destinations --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  },
+  "engines": { "node": ">=20" }
+}
