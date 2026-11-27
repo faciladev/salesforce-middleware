@@ -50,9 +50,6 @@ are the same in every integration:
    External API ──signed──▶ the same path, with Salesforce as the destination (upsert on an external id)
 ```
 
-The plain-language version of this, with each situation animated, is in
-[the courier explainer](https://claude.ai/artifact/We53zGwZXNR5ZW38zRM6Le).
-
 ## Concepts
 
 - **Message:** one change from a source, about one record:
@@ -74,8 +71,9 @@ The plain-language version of this, with each situation animated, is in
 ## How a message moves
 
 1. **Ingress.** `POST /messages/{source}` with a batch of messages. The Worker checks the
-   request signature: HMAC-SHA256 over the timestamp and the body, with that source's secret,
-   and nothing older than five minutes. It inserts the messages into D1 with
+   sender: either an HMAC-SHA256 signature over the timestamp and the body, refusing anything
+   older than five minutes, or a static `x-source-token` for senders that can attach a stored
+   secret but can't compute a signature with it (a Salesforce Named Credential). It inserts the messages into D1 with
    `INSERT … ON CONFLICT DO NOTHING` on the message id, so a duplicate is dropped there. Then
    it hands each new message to the courier for its key, and only then returns `202`.
 2. **The courier.** One Durable Object per `source:type:key`. A Durable Object runs one thing
@@ -184,8 +182,9 @@ parent and its children in one request.
   by the integration user, and everything while the `Middleware_Settings__mdt` switch is off.
 - It enqueues one `Queueable` job per transaction, in chunks of 200 records, never one callout
   per record.
-- The job signs its POST with a secret held in a Named Credential, sending only ids, types and
-  `SystemModstamp`. When the middleware needs the record, the handler fetches it.
+- The job posts through a Named Credential, which adds the `x-source-token` header from an
+  External Credential, so the secret never sits in code or metadata. Each message carries the
+  record's key, its `SystemModstamp` as the version, and the fields the routes need.
 - If the callout fails, the job publishes a `Middleware_Error__e` platform event with the ids
   and the error. A Flow or subscriber can turn that into an alert. Nothing goes only to a debug
   log.

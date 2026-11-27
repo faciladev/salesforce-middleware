@@ -1,0 +1,32 @@
+name = "salesforce-middleware"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+
+# Every 5 minutes: the safety sweep, payload clean-up and alerts. 06:00 UTC: destination checks.
+[triggers]
+crons = ["*/5 * * * *", "0 6 * * *"]
+
+[[durable_objects.bindings]]
+name = "COURIER"
+class_name = "Courier"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Courier"]
+
+# Create it with `wrangler d1 create middleware`, then paste its id here.
+[[d1_databases]]
+binding = "DB"
+database_name = "middleware"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "../../packages/cloudflare/migrations"
+
+[vars]
+RECEIPTS_URL = "https://receipts.example.org"
+SF_LOGIN_URL = "https://login.salesforce.com"
+SF_CLIENT_ID = "your connected app's consumer key"
+SF_USERNAME = "integration@yourorg.example"
+SF_ORG_ID = "00D000000000000AAA"
+
+[observability]
+enabled = true

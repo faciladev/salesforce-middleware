@@ -5,11 +5,12 @@
   "license": "MIT",
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "examples/*"
   ],
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc -p packages/core --noEmit && tsc -p packages/destinations --noEmit && tsc -p packages/cloudflare --noEmit"
+    "typecheck": "tsc -p packages/core --noEmit && tsc -p packages/destinations --noEmit && tsc -p packages/cloudflare --noEmit && tsc -p examples/worker"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.8.0",

@@ -1,0 +1,15 @@
+{
+  "name": "@salesforce-middleware/example-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "migrate": "wrangler d1 migrations apply middleware --remote"
+  },
+  "dependencies": {
+    "@salesforce-middleware/cloudflare": "*",
+    "@salesforce-middleware/core": "*",
+    "@salesforce-middleware/destinations": "*"
+  }
+}
