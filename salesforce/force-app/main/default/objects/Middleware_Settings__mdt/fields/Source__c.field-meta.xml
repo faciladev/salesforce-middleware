@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Source__c</fullName>
+    <label>Source</label>
+    <type>Text</type>
+    <length>64</length>
+    <fieldManageability>DeveloperControlled</fieldManageability>
+    <description>The source name the middleware knows this org by, as in POST /messages/{source}.</description>
+</CustomField>

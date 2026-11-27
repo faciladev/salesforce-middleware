@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Integration_Username__c</fullName>
+    <label>Integration Username</label>
+    <type>Text</type>
+    <length>255</length>
+    <fieldManageability>DeveloperControlled</fieldManageability>
+    <description>The middleware's own Salesforce user. Changes it makes are not sent back, so the two systems never bounce updates at each other.</description>
+</CustomField>

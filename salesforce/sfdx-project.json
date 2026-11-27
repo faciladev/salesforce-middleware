@@ -1,0 +1,6 @@
+{
+  "packageDirectories": [{ "path": "force-app", "default": true }],
+  "name": "salesforce-middleware-sender",
+  "namespace": "",
+  "sourceApiVersion": "62.0"
+}
