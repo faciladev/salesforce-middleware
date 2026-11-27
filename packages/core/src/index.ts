@@ -9,4 +9,4 @@ export * from "./ingress.js";
 export * from "./control.js";
 export * from "./alerts.js";
 export * from "./memory.js";
-export { fieldMap, type RestFieldMap, type SalesforceFieldMap } from "./handlers/fieldmap.js";
+export { fieldMap, type FieldMapHandler, type RestFieldMap, type SalesforceFieldMap } from "./handlers/fieldmap.js";

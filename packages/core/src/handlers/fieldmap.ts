@@ -42,8 +42,11 @@ export interface SalesforceFieldMap extends Common {
   receiptFor?: { source: string; type?: string };
 }
 
-export function fieldMap(config: RestFieldMap | SalesforceFieldMap): Handler {
-  return (message: Message) => {
+/** A field-map handler carries its configuration, so tools can see which fields it writes. */
+export type FieldMapHandler = Handler & { fieldMap: RestFieldMap | SalesforceFieldMap };
+
+export function fieldMap(config: RestFieldMap | SalesforceFieldMap): FieldMapHandler {
+  const handler: Handler = (message: Message) => {
     const payload = asObject(message.payload);
     const body: Record<string, unknown> = {};
     for (const [target, path] of Object.entries(config.fields)) {
@@ -78,6 +81,7 @@ export function fieldMap(config: RestFieldMap | SalesforceFieldMap): Handler {
     });
     return { operations: [{ method: config.method, path, body }] };
   };
+  return Object.assign(handler, { fieldMap: config });
 }
 
 function asObject(payload: unknown): Record<string, unknown> {

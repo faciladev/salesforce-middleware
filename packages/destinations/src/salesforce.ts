@@ -148,6 +148,15 @@ export class SalesforceDestination implements Destination {
     };
   }
 
+  /** Adds fields for `check` to verify on an object. The Worker calls this for each field-map route. */
+  expectFields(object: string, fields: string[], externalId?: string): void {
+    this.cfg.expect ??= {};
+    const current = this.cfg.expect[object] ?? { fields: [] };
+    current.fields = [...new Set([...current.fields, ...fields])];
+    if (externalId) current.externalId = externalId;
+    this.cfg.expect[object] = current;
+  }
+
   check = async (): Promise<{ ok: boolean; detail: string }> => {
     const problems: string[] = [];
     let session: Session;

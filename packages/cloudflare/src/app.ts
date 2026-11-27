@@ -19,7 +19,7 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   evaluate, receive, runCourier, transitions, TOKEN_HEADER, SIGNATURE_HEADER,
-  type AlertConfig, type AlertState, type CourierDeps, type Destination, type Logger, type Notification,
+  type AlertConfig, type AlertState, type CourierDeps, type Destination, type FieldMapHandler, type Logger, type Notification,
   type Route, type SourceAuth,
 } from "@salesforce-middleware/core";
 import { webhookNotifier, type Notifier } from "./notify.js";
@@ -64,7 +64,10 @@ export function createMiddleware<E extends MiddlewareEnv>(options: MiddlewareOpt
 
   /** Routes and sources are built once per isolate, from the first env seen. */
   function config(env: E) {
-    built ??= { routes: options.routes(env), sources: options.sources(env) };
+    if (!built) {
+      built = { routes: options.routes(env), sources: options.sources(env) };
+      registerExpectations(built.routes);
+    }
     return built;
   }
 
@@ -225,6 +228,20 @@ export function createMiddleware<E extends MiddlewareEnv>(options: MiddlewareOpt
   } satisfies ExportedHandler<E>;
 
   return { handler, Courier, deps, poke, pokeAll, maintain, runChecks };
+}
+
+/**
+ * A Salesforce field-map route tells its destination which fields it writes, so the
+ * destination's check verifies exactly those, with no separate list to keep in step.
+ */
+export function registerExpectations(routes: Route[]): void {
+  for (const r of routes) {
+    const map = (r.handler as Partial<FieldMapHandler>).fieldMap;
+    const dest = r.destination as Partial<{ expectFields: (o: string, f: string[], x?: string) => void }>;
+    if (map && "object" in map && typeof dest.expectFields === "function") {
+      dest.expectFields(map.object, Object.keys(map.fields), map.externalId);
+    }
+  }
 }
 
 export { json };

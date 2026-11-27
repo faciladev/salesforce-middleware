@@ -140,3 +140,12 @@ describe("Salesforce: check", () => {
     expect(await sf([token("00D000000000001AAA")]).d.check()).toMatchObject({ ok: false, detail: expect.stringContaining("nothing was written") });
   });
 });
+
+describe("Salesforce: checks follow the routes", () => {
+  it("merges the fields each route writes", () => {
+    const d = salesforce({ loginUrl: LOGIN, clientId: "c", username: "u", privateKey: "x", orgId: ORG });
+    d.expectFields("Contact", ["LastName"], "App_Id__c");
+    d.expectFields("Contact", ["Email", "LastName"]);
+    expect((d as unknown as { cfg: { expect: unknown } }).cfg.expect).toEqual({ Contact: { fields: ["LastName", "Email"], externalId: "App_Id__c" } });
+  });
+});

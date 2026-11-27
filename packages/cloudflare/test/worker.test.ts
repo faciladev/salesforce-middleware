@@ -1,7 +1,9 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { D1Store } from "../src/index.js";
+import { fieldMap } from "@salesforce-middleware/core";
+import { salesforce } from "@salesforce-middleware/destinations";
+import { D1Store, registerExpectations } from "../src/index.js";
 import { mw } from "./fixture.js";
 
 // Each test uses its own record, so a courier alarm left over from one test can't act in the next.
@@ -224,5 +226,16 @@ describe("alerts and daily checks", () => {
     const results = await mw.runChecks(env as never, Date.now());
     expect(results).toMatchObject([{ destination: "receipts.example", ok: false }]);
     expect(hook()).toEqual(["ALERT [salesforce-middleware] Daily check failed (routes receipts): receipts.example: /health answered 503"]);
+  });
+});
+
+describe("routes and checks", () => {
+  it("a Salesforce field-map route registers the fields it writes for the check", () => {
+    const sf = salesforce({ loginUrl: "https://login.salesforce.com", clientId: "c", username: "u", privateKey: "x", orgId: "00D000000000001" });
+    registerExpectations([{
+      name: "signups", source: "webapp", type: "signup", destination: sf,
+      handler: fieldMap({ object: "Contact", externalId: "App_Id__c", fields: { LastName: "last", Email: "email" } }),
+    }]);
+    expect((sf as unknown as { cfg: { expect: unknown } }).cfg.expect).toEqual({ Contact: { fields: ["LastName", "Email"], externalId: "App_Id__c" } });
   });
 });
